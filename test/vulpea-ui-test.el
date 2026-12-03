@@ -7688,5 +7688,132 @@ The counts live in `mode-line-process', so they are kept."
                        '((:eval (vulpea-ui-collection--mode-line-info)))))
         (should (equal (vulpea-ui-collection--mode-line-info) ":0"))))))
 
+;;; Links filter
+
+(ert-deftest vulpea-ui-collection-test-matches-links ()
+  "Links conditions: the note must link to all, or to any, of the ids."
+  (let ((note (vulpea-ui-test--collection-note
+               :links '((:type "id" :dest "team")
+                        (:type "id" :dest "project")))))
+    (should (vulpea-ui-collection--note-matches-p
+             note '(:links-all ("team"))))
+    (should (vulpea-ui-collection--note-matches-p
+             note '(:links-all ("team" "project"))))
+    (should-not (vulpea-ui-collection--note-matches-p
+                 note '(:links-all ("team" "other"))))
+    (should (vulpea-ui-collection--note-matches-p
+             note '(:links-any ("other" "project"))))
+    (should-not (vulpea-ui-collection--note-matches-p
+                 note '(:links-any ("other"))))
+    (should-not (vulpea-ui-collection--note-matches-p
+                 (vulpea-ui-test--collection-note)
+                 '(:links-all ("team"))))))
+
+(ert-deftest vulpea-ui-collection-test-parse-query-links ()
+  "links:ID and links:ID? parse into link conditions and round-trip."
+  (let ((filter (vulpea-ui-collection--parse-query
+                 "contact links:team-1 links:a? links:b? country:France")))
+    (should (equal filter
+                   '(:tags-all ("contact")
+                     :links-all ("team-1")
+                     :links-any ("a" "b")
+                     :meta (("country" . "France")))))
+    (should (equal (vulpea-ui-collection--filter-description filter)
+                   "#contact links:team-1 links:a? links:b? country:France"))
+    (should (equal (vulpea-ui-collection--parse-query
+                    (vulpea-ui-collection--filter-description filter))
+                   filter))))
+
+(ert-deftest vulpea-ui-collection-test-remove-links-condition ()
+  "A single links condition can be listed and removed."
+  (let* ((filter '(:links-all ("a" "b") :links-any ("c")))
+         (conditions (vulpea-ui-collection--filter-conditions filter))
+         (condition (cdr (assoc "links:a" conditions))))
+    (should (assoc "links:b" conditions))
+    (should (assoc "links:c?" conditions))
+    (should (equal (vulpea-ui-collection--filter-remove
+                    filter (car condition) (cdr condition))
+                   '(:links-all ("b") :links-any ("c"))))))
+
+(ert-deftest vulpea-ui-collection-test-query-links-pushdown ()
+  "Links conditions go to the links index, ahead of tags."
+  (let ((member (vulpea-ui-test--collection-note
+                 :id "m" :tags '("contact")
+                 :links '((:type "id" :dest "team")))))
+    (cl-letf (((symbol-function 'vulpea-db-query-by-links-every)
+               (lambda (ids &optional _type)
+                 (should (equal ids '("team")))
+                 (list member)))
+              ((symbol-function 'vulpea-db-query-by-links-some)
+               (lambda (ids &optional _type)
+                 (should (equal ids '("x" "team")))
+                 (list member)))
+              ((symbol-function 'vulpea-db-query-by-tags-every)
+               (lambda (&rest _) (error "Tags lookup")))
+              ((symbol-function 'vulpea-db-query)
+               (lambda (&rest _) (error "Full scan"))))
+      (should (equal (vulpea-ui-collection--query
+                      '(:tags-all ("contact") :links-all ("team")))
+                     (list member)))
+      (should (equal (vulpea-ui-collection--query
+                      '(:links-any ("x" "team")))
+                     (list member))))))
+
+(ert-deftest vulpea-ui-collection-test-query-links-self-outside-dblock ()
+  "links:self has no meaning outside a dynamic block."
+  (should-error (vulpea-ui-collection--query '(:links-all ("self")))
+                :type 'user-error)
+  (should-error (vulpea-ui-collection--query '(:links-any ("self")))
+                :type 'user-error))
+
+(ert-deftest vulpea-ui-collection-test-dblock-links-self ()
+  "In a dynamic block, links:self means the note holding the block."
+  (let (seen)
+    (cl-letf (((symbol-function 'vulpea-ui-collection--query)
+               (lambda (filter) (setq seen filter) nil)))
+      (with-temp-buffer
+        (org-mode)
+        (insert ":PROPERTIES:\n:ID: file-id\n:END:\n#+title: Team\n\n"
+                "* Members\n:PROPERTIES:\n:ID: team-id\n:END:\n"
+                "#+BEGIN: vulpea-collection :query \"contact links:self\" :columns (title)\n"
+                "#+END:\n")
+        (goto-char (point-min))
+        (search-forward "#+BEGIN")
+        (org-dblock-update)
+        (should (equal (plist-get seen :links-all) '("team-id"))))
+      (with-temp-buffer
+        (org-mode)
+        (insert ":PROPERTIES:\n:ID: file-id\n:END:\n#+title: Team\n\n"
+                "#+BEGIN: vulpea-collection :query \"links:x? links:self?\" :columns (title)\n"
+                "#+END:\n")
+        (goto-char (point-min))
+        (search-forward "#+BEGIN")
+        (org-dblock-update)
+        (should (equal (plist-get seen :links-any) '("x" "file-id")))))))
+
+(ert-deftest vulpea-ui-collection-test-dblock-links-self-without-id ()
+  "links:self in a block outside any note is an error."
+  (cl-letf (((symbol-function 'vulpea-ui-collection--query)
+             (lambda (_filter) nil)))
+    (with-temp-buffer
+      (org-mode)
+      (insert "#+BEGIN: vulpea-collection :query \"links:self\"\n#+END:\n")
+      (goto-char (point-min))
+      (should-error (org-dblock-update) :type 'user-error))))
+
+(ert-deftest vulpea-ui-collection-test-filter-by-links ()
+  "The links filter command adds the selected note's id."
+  (let (installed)
+    (cl-letf (((symbol-function 'vulpea-select)
+               (lambda (&rest _)
+                 (vulpea-ui-test--collection-note :id "team")))
+              ((symbol-function 'vulpea-ui-collection--set-filter)
+               (lambda (filter) (setq installed filter))))
+      (with-temp-buffer
+        (setq-local vulpea-ui-collection--view
+                    '(:name "t" :filter (:links-all ("a"))))
+        (vulpea-ui-collection-filter-by-links)
+        (should (equal installed '(:links-all ("a" "team"))))))))
+
 (provide 'vulpea-ui-test)
 ;;; vulpea-ui-test.el ends here

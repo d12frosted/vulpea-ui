@@ -4099,6 +4099,8 @@ FILTER is a plist; every present condition must hold:
   :tags-all   - list of tags NOTE must all have
   :tags-any   - list of tags of which NOTE must have at least one
   :tags-none  - list of tags NOTE must not have
+  :links-all  - list of note ids NOTE must link to, all of them
+  :links-any  - list of note ids NOTE must link to at least one of
   :level      - heading level NOTE must have (0 for file-level)
   :directory  - absolute directory prefix, or a relative directory
                 that must appear as a component of the note's path
@@ -4122,6 +4124,14 @@ candidate-pool function are applied by
                (seq-some (lambda (tag) (member tag tags)) any)))
          (let ((none (plist-get filter :tags-none)))
            (not (seq-some (lambda (tag) (member tag tags)) none)))
+         (let ((all (plist-get filter :links-all))
+               (any (plist-get filter :links-any)))
+           (or (and (null all) (null any))
+               (let ((dests (mapcar (lambda (link) (plist-get link :dest))
+                                    (vulpea-note-links note))))
+                 (and (seq-every-p (lambda (id) (member id dests)) all)
+                      (or (null any)
+                          (seq-some (lambda (id) (member id dests)) any))))))
          (let ((level (plist-get filter :level)))
            (or (null level) (= level (vulpea-note-level note))))
          (let ((dir (plist-get filter :directory)))
@@ -4171,6 +4181,10 @@ Empty string when FILTER has no conditions."
       (push (concat "#" tag "?") parts))
     (dolist (tag (plist-get filter :tags-none))
       (push (concat "-#" tag) parts))
+    (dolist (id (plist-get filter :links-all))
+      (push (concat "links:" id) parts))
+    (dolist (id (plist-get filter :links-any))
+      (push (concat "links:" id "?") parts))
     (when-let* ((level (plist-get filter :level)))
       (push (format "level:%d" level) parts))
     (when-let* ((dir (plist-get filter :directory)))
@@ -4195,18 +4209,54 @@ Empty string when FILTER has no conditions."
       (push "source" parts))
     (string-join (nreverse parts) " ")))
 
+(defconst vulpea-ui-collection--links-self "self"
+  "Id in a links condition that stands for the note holding a dynamic block.")
+
+(defun vulpea-ui-collection--links-self-p (filter)
+  "Return non-nil when a links condition of FILTER names \"self\"."
+  (or (member vulpea-ui-collection--links-self (plist-get filter :links-all))
+      (member vulpea-ui-collection--links-self (plist-get filter :links-any))))
+
+(defun vulpea-ui-collection--resolve-links-self (filter id)
+  "Return a copy of FILTER with \"self\" in links conditions replaced by ID."
+  (let ((filter (copy-sequence filter)))
+    (dolist (key '(:links-all :links-any))
+      (when (plist-get filter key)
+        (setq filter
+              (plist-put filter key
+                         (mapcar (lambda (dest)
+                                   (if (equal dest vulpea-ui-collection--links-self)
+                                       id
+                                     dest))
+                                 (plist-get filter key))))))
+    filter))
+
 (defun vulpea-ui-collection--query (filter)
   "Return all notes matching FILTER.
 The cheapest applicable database entry point narrows the candidate
 set, then `vulpea-ui-collection--note-matches-p' applies the full
-FILTER in memory.  A :source function (called with no arguments,
+FILTER in memory.  Links conditions come first among the entry
+points, as the notes linking to a given note are usually few.
+A :source function (called with no arguments,
 returning notes) replaces the database entry point entirely - it
 lets a view sit over any note-returning query, e.g.
 `vulpea-db-query-orphan-notes' - with the rest of FILTER applied on
-top."
+top.
+
+The id \"self\" in a links condition stands for the note holding a
+dynamic block, so it is only valid there and signals a `user-error'
+here; `org-dblock-write:vulpea-collection' resolves it first."
+  (when (vulpea-ui-collection--links-self-p filter)
+    (user-error "The links:self condition only works in a dynamic block"))
   (let ((notes (cond
                 ((plist-get filter :source)
                  (funcall (plist-get filter :source)))
+                ((plist-get filter :links-all)
+                 (vulpea-db-query-by-links-every
+                  (plist-get filter :links-all)))
+                ((plist-get filter :links-any)
+                 (vulpea-db-query-by-links-some
+                  (plist-get filter :links-any)))
                 ((plist-get filter :tags-all)
                  (vulpea-db-query-by-tags-every
                   (plist-get filter :tags-all)))
@@ -4532,6 +4582,7 @@ the note id."
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "t") #'vulpea-ui-collection-filter-by-tag)
     (define-key map (kbd "T") #'vulpea-ui-collection-filter-exclude-tag)
+    (define-key map (kbd "L") #'vulpea-ui-collection-filter-by-links)
     (define-key map (kbd "s") #'vulpea-ui-collection-filter-by-title)
     (define-key map (kbd "g") #'vulpea-ui-collection-filter-by-body)
     (define-key map (kbd "d") #'vulpea-ui-collection-filter-by-directory)
@@ -5073,6 +5124,17 @@ The marked notes when any are marked, otherwise the note at point."
     (vulpea-ui-collection--current-filter)
     :tags-none (vulpea-ui-collection--read-tag "Exclude tag: "))))
 
+(defun vulpea-ui-collection-filter-by-links ()
+  "Narrow the view to notes linking to a note picked with `vulpea-select'."
+  (interactive)
+  (let ((note (vulpea-select "Links to note: " :require-match t)))
+    (unless (vulpea-note-id note)
+      (user-error "No note selected"))
+    (vulpea-ui-collection--set-filter
+     (vulpea-ui-collection--filter-add-to
+      (vulpea-ui-collection--current-filter)
+      :links-all (vulpea-note-id note)))))
+
 (defvar-local vulpea-ui-collection--live-filter-timer nil
   "Pending live title filter update.
 See `vulpea-ui-collection-live-filter-delay'.")
@@ -5221,6 +5283,11 @@ identifies the condition for `vulpea-ui-collection--filter-remove'."
       (push (cons (concat "#" tag "?") (cons :tags-any tag)) conditions))
     (dolist (tag (plist-get filter :tags-none))
       (push (cons (concat "-#" tag) (cons :tags-none tag)) conditions))
+    (dolist (id (plist-get filter :links-all))
+      (push (cons (concat "links:" id) (cons :links-all id)) conditions))
+    (dolist (id (plist-get filter :links-any))
+      (push (cons (concat "links:" id "?") (cons :links-any id))
+            conditions))
     (when-let* ((level (plist-get filter :level)))
       (push (cons (format "level:%d" level) (cons :level nil)) conditions))
     (when-let* ((dir (plist-get filter :directory)))
@@ -5249,11 +5316,12 @@ identifies the condition for `vulpea-ui-collection--filter-remove'."
 
 (defun vulpea-ui-collection--filter-remove (filter key &optional value)
   "Return a copy of FILTER without one condition.
-KEY names the condition; for the list-valued keys (tags, meta and
-properties) VALUE picks the element to drop, scalar keys are cleared
-entirely."
+KEY names the condition; for the list-valued keys (tags, links, meta
+and properties) VALUE picks the element to drop, scalar keys are
+cleared entirely."
   (pcase key
-    ((or :tags-all :tags-any :tags-none :meta :properties)
+    ((or :tags-all :tags-any :tags-none :links-all :links-any :meta
+         :properties)
      (vulpea-ui-collection--filter-put
       filter key (remove value (plist-get filter key))))
     (_ (vulpea-ui-collection--filter-put filter key nil))))
@@ -5916,6 +5984,8 @@ filter summary shown in the mode line is itself a valid query:
   wine       - require the tag (a leading # is optional)
   #red?      - any-of tag
   -beer      - exclude the tag (-#beer works too)
+  links:ID   - the note must link to the note with ID
+  links:ID?  - any-of link target
   level:0    - heading level (0 for file-level)
   dir:PATH   - directory scope
   title:RE   - title regexp
@@ -5924,11 +5994,19 @@ filter summary shown in the mode line is itself a valid query:
   prop:KEY=VALUE - property drawer equality (keys case-insensitive)
   prop:KEY=*     - property presence
 
+In a dynamic block, links:self stands for the note holding the
+block.
+
 Tokens are separated by spaces or commas.  A :predicate condition is
 not expressible in this syntax."
-  (let (all any none level dir title body todo meta props)
+  (let (all any none links-all links-any level dir title body todo meta
+            props)
     (dolist (token (split-string input "[, ]+" t))
       (cond
+       ((string-match "\\`links:\\([^?]+\\)\\?\\'" token)
+        (push (match-string 1 token) links-any))
+       ((string-match "\\`links:\\(.+\\)\\'" token)
+        (push (match-string 1 token) links-all))
        ((string-match "\\`prop:\\([^=]+\\)=\\(.+\\)\\'" token)
         (let ((value (match-string 2 token)))
           (push (cons (upcase (match-string 1 token))
@@ -5958,6 +6036,8 @@ not expressible in this syntax."
      (when all (list :tags-all (nreverse all)))
      (when any (list :tags-any (nreverse any)))
      (when none (list :tags-none (nreverse none)))
+     (when links-all (list :links-all (nreverse links-all)))
+     (when links-any (list :links-any (nreverse links-any)))
      (when level (list :level level))
      (when dir (list :directory dir))
      (when title (list :title title))
@@ -6127,6 +6207,8 @@ bookmark file; the current sort order and columns are captured."
     ("t" "require tag" vulpea-ui-collection-filter-by-tag :transient t)
     ("T" "exclude tag" vulpea-ui-collection-filter-exclude-tag
      :transient t)
+    ("L" "links to note" vulpea-ui-collection-filter-by-links
+     :transient t)
     ("s" "title regexp" vulpea-ui-collection-filter-by-title :transient t)
     ("b" "content regexp" vulpea-ui-collection-filter-by-body
      :transient t)
@@ -6278,7 +6360,10 @@ PARAMS supports:
 
   :view NAME     - a saved view from `vulpea-ui-collection-views'
   :query STRING  - a query in the syntax of
-                   `vulpea-ui-collection--parse-query'
+                   `vulpea-ui-collection--parse-query'; links:self
+                   names the note holding the block, so the same
+                   block lists the notes linking to whichever note
+                   it is placed in
   :columns LIST  - column descriptors, defaulting to the view's or
                    `vulpea-ui-collection-default-columns' (adaptive
                    columns are derived from the notes)
@@ -6303,6 +6388,16 @@ Example:
                                      (plist-get params :query))
                             :sort '("Title")))
                      (t (list :name "all" :sort '("Title")))))
+         (view (if (vulpea-ui-collection--links-self-p
+                    (plist-get view :filter))
+                   (plist-put
+                    (copy-sequence view) :filter
+                    (vulpea-ui-collection--resolve-links-self
+                     (plist-get view :filter)
+                     (or (org-entry-get nil "ID" t)
+                         (user-error
+                          "The links:self condition needs the block inside a note with an ID"))))
+                 view))
          (notes (vulpea-ui-collection--query (plist-get view :filter)))
          (columns (or (plist-get params :columns)
                       (plist-get view :columns)

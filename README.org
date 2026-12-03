@@ -292,7 +292,8 @@ columns and familiar navigation for free.
 =M-x vulpea-ui-collection= completes over your saved views; free input
 is parsed as a query, so =wine -beer #red? level:0 country:France=
 works straight from the prompt (bare words require a tag, =-tag=
-excludes one, =#tag?= means any-of, =level:=, =dir:=, =title:=,
+excludes one, =#tag?= means any-of, =links:ID= keeps notes linking
+to that note (=links:ID?= for any-of), =level:=, =dir:=, =title:=,
 =body:= (file content), =todo:=, =KEY:VALUE= / =KEY:*= condition on
 metadata and =prop:KEY=VALUE= / =prop:KEY=*= on the property drawer). The syntax
 is exactly what the mode line prints as the filter summary, so the
@@ -333,6 +334,8 @@ Views are plists. Save them in =vulpea-ui-collection-views= (or press
 #+end_src
 
 The =:filter= plist supports =:tags-all=, =:tags-any=, =:tags-none=,
+=:links-all= and =:links-any= (ids of notes the note must link to, all
+or any of them),
 =:level= (0 for file-level notes), =:directory= (absolute prefix or a
 relative path component), =:title= (regexp), =:meta= (alist of
 =(KEY . VALUE)= conditions, =(KEY . t)= for mere presence),
@@ -406,6 +409,7 @@ Keybindings:
 | =d=   | Open the selection's files in dired, pre-marked   |
 | =/ t= | Require a tag                                     |
 | =/ T= | Exclude a tag                                     |
+| =/ L= | Require a link to a note (picked by title)        |
 | =/ s= | Narrow titles live (updates when typing pauses)   |
 | =/ g= | Narrow by file content (ripgrep when available)   |
 | =/ d= | Scope to a directory                              |
@@ -492,6 +496,19 @@ a note as an org dynamic block:
 
 =C-c C-x x= (=org-dynamic-block-insert=) offers the block; titles
 render as =id:= links, and =:view "name"= reuses a saved view.
+
+In a block, =links:self= stands for the note holding it (the nearest
+heading or file with an ID), so a team note can list its members
+without spelling out its own ID, and the same block works when copied
+into another team note:
+
+#+begin_src org
+,#+BEGIN: vulpea-collection :query "contact links:self"
+,#+END:
+#+end_src
+
+Links come from vulpea's database, so this also picks up links that an
+extractor adds without writing them into the file.
 
 Rows are sorted the way the collection buffer sorts them: by the
 view's =:sort=, or by title for a query (grouping is not applied).
