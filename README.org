@@ -495,7 +495,8 @@ a note as an org dynamic block:
 #+end_src
 
 =C-c C-x x= (=org-dynamic-block-insert=) offers the block; titles
-render as =id:= links, and =:view "name"= reuses a saved view.
+render as =id:= links, and =:view "name"= reuses a saved view. A =:limit <N>=
+parameter can also be added to limit the generated entries to up to =<N>=.
 
 In a block, =links:self= stands for the note holding it (the nearest
 heading or file with an ID), so a team note can list its members
