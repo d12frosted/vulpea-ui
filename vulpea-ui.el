@@ -4384,6 +4384,43 @@ timestamp brackets stripped) or a time value (formatted as
            (substring s 0 (min 10 (length s)))))
         (t (format-time-string "%Y-%m-%d" value))))
 
+(defun vulpea-ui-collection--time-sort-key (value)
+  "Return a sort key for timestamp VALUE, time of day included.
+VALUE is what `vulpea-ui-collection--format-time' takes.  The key is
+\"YYYY-MM-DD HH:MM:SS\", or \"YYYY-MM-DD\" without a time of day, so
+keys compare correctly as strings and a day without a time sorts
+before the same day with one.  Org brackets, weekdays and repeaters
+are dropped.  A string without a date is its own key."
+  (cond ((null value) "")
+        ((stringp value)
+         (if (string-match
+              (concat "\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)"
+                      "\\(?:[ T]\\(?:[[:alpha:]]+[. ]*\\)?"
+                      "\\([0-9]\\{1,2\\}\\):\\([0-9]\\{2\\}\\)"
+                      "\\(?::\\([0-9]\\{2\\}\\)\\)?\\)?")
+              value)
+             (let ((date (match-string 1 value))
+                   (hour (match-string 2 value)))
+               (if hour
+                   (format "%s %02d:%s:%s" date (string-to-number hour)
+                           (match-string 3 value)
+                           (or (match-string 4 value) "00"))
+                 date))
+           value))
+        (t (format-time-string "%Y-%m-%d %H:%M:%S" value))))
+
+(defun vulpea-ui-collection--time-cell (value)
+  "Return the cell for timestamp VALUE: its date, keyed by its time.
+The cell shows `vulpea-ui-collection--format-time' and carries
+`vulpea-ui-collection--time-sort-key' in the
+`vulpea-ui-collection-sort-key' text property, read by
+`vulpea-ui-collection--time-sorter'."
+  (let ((cell (vulpea-ui-collection--format-time value)))
+    (if (string-empty-p cell)
+        cell
+      (propertize cell 'vulpea-ui-collection-sort-key
+                  (vulpea-ui-collection--time-sort-key value)))))
+
 (defconst vulpea-ui-collection--column-faces
   '((tags . vulpea-ui-collection-tags-face)
     (context . vulpea-ui-collection-context-face)
@@ -4414,7 +4451,8 @@ the faces from `vulpea-ui-collection--column-faces'."
 
 (defun vulpea-ui-collection--column-raw-value (note col ctx)
   "Return the unfaced display string for NOTE in normalized column COL.
-CTX is the per-refresh data plist."
+CTX is the per-refresh data plist.  Time columns show a date and keep
+the full timestamp for sorting, see `vulpea-ui-collection--time-cell'."
   (pcase (plist-get col :id)
     ('title (or (vulpea-note-title note) ""))
     ('tags (string-join (vulpea-note-tags note) " "))
@@ -4440,14 +4478,14 @@ CTX is the per-refresh data plist."
                        ((characterp priority)
                         (vulpea-ui--priority-string priority))
                        (t (format "%s" priority)))))
-    ('scheduled (vulpea-ui-collection--format-time
+    ('scheduled (vulpea-ui-collection--time-cell
                  (vulpea-note-scheduled note)))
-    ('deadline (vulpea-ui-collection--format-time
+    ('deadline (vulpea-ui-collection--time-cell
                 (vulpea-note-deadline note)))
     ('aliases (string-join (vulpea-note-aliases note) ", "))
-    ('created (vulpea-ui-collection--format-time
+    ('created (vulpea-ui-collection--time-cell
                (vulpea-note-created-at note)))
-    ('modified (vulpea-ui-collection--format-time
+    ('modified (vulpea-ui-collection--time-cell
                 (vulpea-note-modified-at note)))
     ('links (number-to-string (length (vulpea-note-links note))))
     ('backlinks (if-let* ((counts (plist-get ctx :backlinks)))
@@ -4462,6 +4500,21 @@ CTX is the per-refresh data plist."
   (lambda (a b)
     (< (string-to-number (aref (cadr a) index))
        (string-to-number (aref (cadr b) index)))))
+
+(defun vulpea-ui-collection--time-sorter (index)
+  "Return a sort predicate comparing time column INDEX by full timestamp.
+Cells show only a date, so the comparison uses their
+`vulpea-ui-collection-sort-key' property, see
+`vulpea-ui-collection--time-cell'; a cell without one compares by its
+text."
+  (cl-flet ((key (entry)
+              (let ((cell (aref (cadr entry) index)))
+                (or (and (not (string-empty-p cell))
+                         (get-text-property
+                          0 'vulpea-ui-collection-sort-key cell))
+                    cell))))
+    (lambda (a b)
+      (string< (key a) (key b)))))
 
 (defun vulpea-ui-collection--todo-keywords ()
   "Return the todo keywords, todo-type ones first, then done ones.
@@ -4514,7 +4567,8 @@ fitting."
 (defun vulpea-ui-collection--format (columns &optional entries)
   "Build `tabulated-list-format' for COLUMNS.
 A one-character mark column is prepended; count columns sort
-numerically, everything else as strings.  With ENTRIES, columns
+numerically, todo states in keyword order, time columns by their full
+timestamp, everything else as strings.  With ENTRIES, columns
 without an explicit width are fitted to their content."
   (apply #'vector
          (list "" 1 nil)
@@ -4527,6 +4581,8 @@ without an explicit width are fitted to their content."
                       ((or 'links 'backlinks)
                        (vulpea-ui-collection--numeric-sorter (1+ idx)))
                       ('todo (vulpea-ui-collection--todo-sorter (1+ idx)))
+                      ((or 'created 'modified 'scheduled 'deadline)
+                       (vulpea-ui-collection--time-sorter (1+ idx)))
                       (_ t)))))
           columns)))
 
@@ -6316,9 +6372,10 @@ the link re-opens the live view."
 CTX is the per-refresh data plist; VALUE, when given, is the cell's
 raw text, saving a second computation.  Titles become id links; a
 column with an explicit :width is cut to it (a title only in its
-description); pipes are escaped so a value cannot break the table."
-  (let* ((value (or value
-                    (substring-no-properties
+description); pipes are escaped so a value cannot break the table.
+The result is plain text, without text properties."
+  (let* ((value (substring-no-properties
+                 (or value
                      (vulpea-ui-collection--column-raw-value note col ctx))))
          (value (if (plist-get col :explicit-width)
                     (truncate-string-to-width
@@ -6409,12 +6466,14 @@ Example:
          (ctx (vulpea-ui-collection--context columns))
          (entries
           (mapcar (lambda (note)
+                    ;; cells keep their properties (time columns
+                    ;; sort by them); `vulpea-ui-collection--dblock-cell'
+                    ;; strips them on output
                     (list note
                           (apply #'vector ""
                                  (mapcar (lambda (col)
-                                           (substring-no-properties
-                                            (vulpea-ui-collection--column-raw-value
-                                             note col ctx)))
+                                           (vulpea-ui-collection--column-raw-value
+                                            note col ctx))
                                          cols))))
                   notes))
          (entries (vulpea-ui-collection--dblock-sort
