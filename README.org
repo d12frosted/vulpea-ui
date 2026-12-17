@@ -350,7 +350,10 @@ note - tells apart a dozen rows all called "Tasks"), =tags=,
 =priority=, =scheduled=, =deadline=, =created=, =modified=, =links=
 (outgoing link count), =backlinks= (incoming link count, one grouped
 query for the whole table), =aliases= and =file=. Any column takes
-=:name= and =:width= overrides, e.g. =(title :width 60)=.
+=:name= and =:width= overrides, e.g. =(title :width 60)=. The date
+columns (=scheduled=, =deadline=, =created=, =modified=) show only the
+date but sort by the full timestamp, so notes modified on the same day
+sort by time of day (=created= holds only a date).
 
 A computed column is =(fn NAME FUNCTION)=: FUNCTION gets each note
 and returns the cell (a string, or any value, which is formatted; nil

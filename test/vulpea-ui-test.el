@@ -6950,6 +6950,129 @@ A sort column missing from the table leaves database order."
   (should (equal (vulpea-ui-collection--format-time "2025-01-02T10:00:00")
                  "2025-01-02")))
 
+(ert-deftest vulpea-ui-collection-test-time-sort-key ()
+  "Time sort keys keep the time of day, normalized to compare as text."
+  (should (equal (vulpea-ui-collection--time-sort-key nil) ""))
+  (should (equal (vulpea-ui-collection--time-sort-key "2025-12-08 14:31:05")
+                 "2025-12-08 14:31:05"))
+  (should (equal (vulpea-ui-collection--time-sort-key "2025-01-02T10:00:00")
+                 "2025-01-02 10:00:00"))
+  ;; org timestamps: brackets and weekday go, short hours are padded
+  (should (equal (vulpea-ui-collection--time-sort-key "<2025-12-08 Mon 9:05>")
+                 "2025-12-08 09:05:00"))
+  (should (equal (vulpea-ui-collection--time-sort-key
+                  "[2025-12-08 Mon 10:00-11:30]")
+                 "2025-12-08 10:00:00"))
+  ;; a repeater is not a time of day
+  (should (equal (vulpea-ui-collection--time-sort-key "<2025-12-08 Mon +1w>")
+                 "2025-12-08"))
+  (should (equal (vulpea-ui-collection--time-sort-key "2025-12-08")
+                 "2025-12-08"))
+  (should (equal (vulpea-ui-collection--time-sort-key
+                  (encode-time 7 30 12 15 3 2025))
+                 "2025-03-15 12:30:07"))
+  (should (equal (vulpea-ui-collection--time-sort-key "someday") "someday")))
+
+(ert-deftest vulpea-ui-collection-test-time-sorter ()
+  "The time sorter compares the full timestamps behind date-only cells."
+  (let ((sorter (vulpea-ui-collection--time-sorter 1)))
+    (cl-flet ((entry (time)
+                (list "id" (vector " " (vulpea-ui-collection--time-cell
+                                        time)))))
+      (should (equal (aref (cadr (entry "2025-12-08 14:31:05")) 1)
+                     "2025-12-08"))
+      (should (funcall sorter
+                       (entry "2025-12-08 09:00:00")
+                       (entry "2025-12-08 14:31:05")))
+      (should-not (funcall sorter
+                           (entry "2025-12-08 14:31:05")
+                           (entry "2025-12-08 09:00:00")))
+      (should (funcall sorter
+                       (entry "2025-12-07 23:59:59")
+                       (entry "2025-12-08 00:00:00")))
+      ;; a day without a time of day comes before the same day with one
+      (should (funcall sorter
+                       (entry "<2025-12-08 Mon>")
+                       (entry "<2025-12-08 Mon 9:00>")))
+      ;; empty cells sort first, like any empty string
+      (should (funcall sorter (entry nil) (entry "2025-12-08 00:00:00")))
+      ;; cells without a key still sort by their text
+      (should (funcall sorter
+                       (list "id" (vector " " "2025-01-01"))
+                       (list "id" (vector " " "2025-01-02")))))))
+
+(defun vulpea-ui-test--same-day-notes ()
+  "Return notes modified and scheduled on one day at different times.
+The database order matches none of the time orders."
+  (list (vulpea-ui-test--collection-note
+         :id "noon" :title "Noon"
+         :modified-at "2025-12-08 12:00:00"
+         :scheduled "<2025-12-08 Mon 12:00>")
+        (vulpea-ui-test--collection-note
+         :id "night" :title "Night"
+         :modified-at "2025-12-08 23:15:00"
+         :scheduled "<2025-12-08 Mon 23:15>")
+        (vulpea-ui-test--collection-note
+         :id "morning" :title "Morning"
+         :modified-at "2025-12-08 08:30:00"
+         :scheduled "<2025-12-08 Mon 8:30>")))
+
+(ert-deftest vulpea-ui-collection-test-time-sort-buffer ()
+  "The collection buffer sorts time columns by time, not just by date."
+  (let ((notes (vulpea-ui-test--same-day-notes))
+        (buf nil))
+    (cl-letf (((symbol-function 'vulpea-ui-collection--query)
+               (lambda (_filter) notes)))
+      (pcase-dolist (`(,sort . ,expected)
+                     '((("Modified" . t) "night" "noon" "morning")
+                       (("Modified" . nil) "morning" "noon" "night")
+                       (("Scheduled" . nil) "morning" "noon" "night")))
+        (unwind-protect
+            (save-window-excursion
+              (setq buf (vulpea-ui-collection-open
+                         `(:name "time-sort-test"
+                           :columns (title modified scheduled)
+                           :sort ,sort)))
+              (with-current-buffer buf
+                (let (ids)
+                  (goto-char (point-min))
+                  (while (not (eobp))
+                    (when-let* ((id (tabulated-list-get-id)))
+                      (push id ids))
+                    (forward-line 1))
+                  (should (equal (nreverse ids) expected)))))
+          (when (buffer-live-p buf) (kill-buffer buf)))))))
+
+(ert-deftest vulpea-ui-collection-test-dblock-sorts-by-time ()
+  "The dynamic block sorts time columns by time and shows dates only."
+  (let ((notes (vulpea-ui-test--same-day-notes)))
+    (should (equal (vulpea-ui-test--dblock-rows
+                    ":columns (title modified) :sort (\"Modified\" . t)"
+                    notes)
+                   '(("[[id:night][Night]]" "2025-12-08")
+                     ("[[id:noon][Noon]]" "2025-12-08")
+                     ("[[id:morning][Morning]]" "2025-12-08"))))
+    (should (equal (mapcar #'car
+                           (vulpea-ui-test--dblock-rows
+                            ":columns (title scheduled) :sort \"Scheduled\""
+                            notes))
+                   '("[[id:morning][Morning]]"
+                     "[[id:noon][Noon]]"
+                     "[[id:night][Night]]")))))
+
+(ert-deftest vulpea-ui-collection-test-dblock-cell-plain-text ()
+  "Dynamic block cells carry no text properties into the org buffer."
+  (let ((note (vulpea-ui-test--collection-note
+               :modified-at "2025-12-08 12:00:00"))
+        (col (vulpea-ui-collection--normalize-column 'modified)))
+    (should-not (text-properties-at
+                 0 (vulpea-ui-collection--dblock-cell note col nil)))
+    (should-not (text-properties-at
+                 0 (vulpea-ui-collection--dblock-cell
+                    note col nil
+                    (vulpea-ui-collection--column-raw-value
+                     note col nil))))))
+
 ;;; Backlink count overlays
 
 (defconst vulpea-ui-test--heading-only-content
