@@ -498,8 +498,7 @@ a note as an org dynamic block:
 #+end_src
 
 =C-c C-x x= (=org-dynamic-block-insert=) offers the block; titles
-render as =id:= links, and =:view "name"= reuses a saved view. A =:limit <N>=
-parameter can also be added to limit the generated entries to up to =<N>=.
+render as =id:= links, and =:view "name"= reuses a saved view.
 
 In a block, =links:self= stands for the note holding it (the nearest
 heading or file with an ID), so a team note can list its members
@@ -515,16 +514,17 @@ Links come from vulpea's database, so this also picks up links that an
 extractor adds without writing them into the file.
 
 Rows are sorted the way the collection buffer sorts them: by the
-view's =:sort=, or by title for a query (grouping is not applied).
-=:sort= on the block overrides it, either as =("Context" . t)=
-(reversed) or a bare column name. Without =:columns= the block derives
-its columns like the buffer does. A column
-with an explicit =:width= has longer cells cut to that width with an
-ellipsis (a title only in its link description, so the link keeps
-working); columns without one show their full text:
+view's =:sort=, or by title for a query (grouping is not applied). =:sort=
+on the block overrides it, either as =("Context" . t)= (reversed) or a
+bare column name. A =:limit <N>= parameter can also be added to keeps at
+most =N= rows (after sorting). Without =:columns= the block derives its
+columns like the buffer does. A column with an explicit =:width= has
+longer cells cut to that width with an ellipsis (a title only in its
+link description, so the link keeps working); columns without one show
+their full text:
 
 #+begin_src org
-,#+BEGIN: vulpea-collection :view "diaries" :sort ("Context" . t) :columns ((context :width 36) title)
+,#+BEGIN: vulpea-collection :view "diaries" :sort ("Context" . t) :limit 10 :columns ((context :width 36) title)
 ,#+END:
 #+end_src
 

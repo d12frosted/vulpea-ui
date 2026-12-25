@@ -6481,14 +6481,14 @@ Example:
                    entries columns
                    (or (plist-get params :sort) (plist-get view :sort))))
          (limit (let ((value (plist-get params :limit)))
-                (cond
-                 ((null value) nil)
-                 ((natnump value) value)
-                 ((and (stringp value)
-                       (string-match-p "\\`[0-9]+\\'" value))
-                  (string-to-number value))
-                 (t (user-error "Invalid :limit value %S (expected non-negative integer)"
-                                value)))))
+                  (cond
+                   ((null value) nil)
+                   ((and (natnump value) (>= value 0)) value)
+                   ((and (stringp value)
+                         (string-match-p "\\`[0-9]+\\'" value))
+                    (string-to-number value))
+                   (t (user-error "Invalid :limit value %S (expected non-negative integer)"
+                                  value)))))
          (entries (if limit (seq-take entries limit) entries))
          (start (point)))
     (insert "| "
