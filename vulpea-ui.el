@@ -6483,7 +6483,7 @@ Example:
          (limit (let ((value (plist-get params :limit)))
                   (cond
                    ((null value) nil)
-                   ((and (natnump value) (>= value 0)) value)
+                   ((and (natnump value) (> value 0)) value)
                    ((and (stringp value)
                          (string-match-p "\\`[0-9]+\\'" value))
                     (string-to-number value))

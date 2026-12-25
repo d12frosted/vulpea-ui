@@ -6886,6 +6886,36 @@ A sort column missing from the table leaves database order."
                                    ":view \"v\" :sort \"Nope\"" notes))
                    '("y" "z" "x")))))
 
+(ert-deftest vulpea-ui-collection-test-dblock-limit-param ()
+  (let ((notes (list (vulpea-ui-test--collection-note :id "1" :title "Zed")
+                     (vulpea-ui-test--collection-note :id "2" :title "Ann")
+                     (vulpea-ui-test--collection-note :id "3" :title "Paul")
+                     (vulpea-ui-test--collection-note :id "4" :title "Brenda"))))
+    (should (equal (mapcar #'car (vulpea-ui-test--dblock-rows
+                                  ":query \"\" :columns (title) :limit 1" notes))
+                   '("[[id:2][Ann]]")))
+
+    (should (equal (mapcar #'car (vulpea-ui-test--dblock-rows
+                                  ":query \"\" :columns (title) :limit 2" notes))
+                   '("[[id:2][Ann]]" "[[id:4][Brenda]]")))
+
+    ;; Limit greater than number of rows just return everything
+    (should (equal (mapcar #'car (vulpea-ui-test--dblock-rows
+                                  ":query \"\" :columns (title) :limit 10" notes))
+                   '("[[id:2][Ann]]" "[[id:4][Brenda]]" "[[id:3][Paul]]" "[[id:1][Zed]]")))
+
+    ;; Invalid limit values result in user-error
+    (should-error (vulpea-ui-test--dblock-rows
+                   ":query \"\" :columns (title) :limit 0" notes) :type 'user-error)
+
+    (should-error (vulpea-ui-test--dblock-rows
+                   ":query \"\" :columns (title) :limit -3" notes) :type 'user-error)
+
+    (should-error (vulpea-ui-test--dblock-rows
+                   ":query \"\" :columns (title) :limit 3.5" notes) :type 'user-error)))
+
+
+
 (ert-deftest vulpea-ui-collection-test-dblock-adaptive-columns ()
   "Without :columns anywhere, adaptive defaults derive them from the notes."
   (let ((vulpea-ui-collection-default-columns 'adaptive)
