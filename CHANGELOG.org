@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ** Added
 
-- Add a =:limit= parameter to vulpea-collection dynamic block ([[https://github.com/d12frosted/vulpea-ui/issues/104][#104]]). If the =:limit <N>= is passed as argument to the dynamic block, then the generated table can only have up to =<N>= entries.
+- =:limit N= on the vulpea-collection dynamic block keeps at most N rows ([[https://github.com/d12frosted/vulpea-ui/issues/104][#104]]). Rows are cut after sorting, so =:sort ("Modified" . t) :limit 10= lists the ten latest changes. Thanks =@darcamo=.
 
 - Link conditions in collection views ([[https://github.com/d12frosted/vulpea-ui/issues/102][#102]]): =links:ID= keeps the notes that link to the note with that ID, =links:ID?= any of several (=:links-all= / =:links-any= in a filter plist), and =/ L= adds one by picking the note with =vulpea-select=. They read the links table, so no file is opened, and links added by an extractor (like [[https://github.com/darcamo/vulpea-tag-links][vulpea-tag-links]] does from tags) count too, which =body:ID= can never see. A link condition is the first database entry point, since the notes linking to one note are usually few. In a dynamic block, =links:self= stands for the note holding the block, so =contact links:self= in a team note lists its members and the block can be copied between team notes as is. Elsewhere =links:self= is an error. =links:...= used to parse as a metadata condition on a =links= key; that key is now taken, like =title:= and =body:=. Thanks =@darcamo= for the request.
 
