@@ -6860,9 +6860,57 @@ collection buffer does."
                                   ":columns (title)" notes))
                    '("[[id:2][Ann]]" "[[id:1][Zed]]")))))
 
+(ert-deftest vulpea-ui-collection-test-dblock-sorts-by-hidden-column ()
+  "A sort column that is not in the table still orders the rows.
+It is not printed, and it sorts the way it does when shown."
+  (cl-flet ((rows (params notes)
+              (mapcar (lambda (row) (mapcar #'substring-no-properties row))
+                      (vulpea-ui-test--dblock-rows params notes))))
+    ;; built-in columns, times by their full timestamp
+    (let ((notes (list (vulpea-ui-test--collection-note
+                        :id "b" :title "B" :modified-at "2026-01-02 10:00:00")
+                       (vulpea-ui-test--collection-note
+                        :id "c" :title "C" :modified-at "2026-01-02 12:00:00")
+                       (vulpea-ui-test--collection-note
+                        :id "a" :title "A" :modified-at "2026-01-01 23:00:00"))))
+      (should (equal (rows ":columns (title) :sort (\"Modified\" . t)" notes)
+                     '(("[[id:c][C]]") ("[[id:b][B]]") ("[[id:a][A]]")))))
+    ;; backlink counts are fetched for the sort alone
+    (let ((notes (list (vulpea-ui-test--collection-note :id "b" :title "B")
+                       (vulpea-ui-test--collection-note :id "a" :title "A")))
+          (counts (make-hash-table :test 'equal)))
+      (puthash "a" 9 counts)
+      (puthash "b" 10 counts)
+      (cl-letf (((symbol-function 'vulpea-db-query-backlink-counts)
+                 (lambda (&rest _) counts)))
+        (should (equal (rows ":columns (title) :sort \"Backlinks\"" notes)
+                       '(("[[id:a][A]]") ("[[id:b][B]]"))))))
+    ;; meta and property fields go by their key
+    (let ((notes (list (vulpea-ui-test--collection-note
+                        :id "b" :title "B" :meta '(("rank" "2"))
+                        :properties '(("CODE" . "x")))
+                       (vulpea-ui-test--collection-note
+                        :id "c" :title "C" :meta '(("rank" "3"))
+                        :properties '(("CODE" . "z")))
+                       (vulpea-ui-test--collection-note
+                        :id "a" :title "A" :meta '(("rank" "1"))
+                        :properties '(("CODE" . "y"))))))
+      (should (equal (rows ":columns (title) :sort (\"rank\" . t)" notes)
+                     '(("[[id:c][C]]") ("[[id:b][B]]") ("[[id:a][A]]"))))
+      (should (equal (rows ":columns (title) :sort \"CODE\"" notes)
+                     '(("[[id:b][B]]") ("[[id:a][A]]") ("[[id:c][C]]"))))
+      ;; the view's own columns stay sortable when the block hides them
+      (let ((vulpea-ui-collection-views
+             `(("v" :columns (title (fn "Last" ,(lambda (note)
+                                                  (if (equal (vulpea-note-id note) "b")
+                                                      "2" "1"))))
+                :sort ("Last" . t)))))
+        (should (equal (car (rows ":view \"v\" :columns (title)" notes))
+                       '("[[id:b][B]]")))))))
+
 (ert-deftest vulpea-ui-collection-test-dblock-sort-param ()
   "A :sort parameter overrides the view's; a bare name sorts ascending.
-A sort column missing from the table leaves database order."
+A name that is no column and no field of the notes is an error."
   (let ((notes (list (vulpea-ui-test--collection-note
                       :id "b" :title "Beta" :tags '("y"))
                      (vulpea-ui-test--collection-note
@@ -6881,10 +6929,12 @@ A sort column missing from the table leaves database order."
     (should (equal (mapcar #'cadr (vulpea-ui-test--dblock-rows
                                    ":view \"v\" :sort Tags" notes))
                    '("x" "y" "z")))
-    ;; neither title nor tag order
-    (should (equal (mapcar #'cadr (vulpea-ui-test--dblock-rows
-                                   ":view \"v\" :sort \"Nope\"" notes))
-                   '("y" "z" "x")))))
+    (should-error (vulpea-ui-test--dblock-rows
+                   ":view \"v\" :sort \"Nope\"" notes)
+                  :type 'user-error)
+    ;; without notes there is nothing to tell a typo from a field by
+    (should-not (vulpea-ui-test--dblock-rows
+                 ":view \"v\" :sort \"Nope\"" nil))))
 
 (ert-deftest vulpea-ui-collection-test-dblock-adaptive-columns ()
   "Without :columns anywhere, adaptive defaults derive them from the notes."
