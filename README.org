@@ -527,6 +527,11 @@ working); columns without one show their full text:
 ,#+END:
 #+end_src
 
+The sort column does not have to be in the table:
+=:columns (title) :sort ("Modified" . t)= lists only titles, latest
+change first. It can be any column of the view, a built-in column, or
+a meta or property key of the notes; any other name is an error.
+
 To use a view from code, =vulpea-ui-collection-notes= returns its
 notes without opening anything. It takes the same input as the
 prompt - a saved view name or a query - or a filter plist:

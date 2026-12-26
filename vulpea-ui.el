@@ -6386,15 +6386,55 @@ The result is plain text, without text properties."
                   value)))
     (replace-regexp-in-string "|" "\\\\vert{}" value)))
 
+(defun vulpea-ui-collection--dblock-sort-key (sort)
+  "Normalize dblock SORT into (NAME . REVERSE), or nil for no sorting.
+SORT is a view's :sort, already in that form, or a bare column NAME
+\(a string, or a symbol when written unquoted in the block)."
+  (cond ((stringp sort) (list sort))
+        ((and sort (symbolp sort)) (list (symbol-name sort)))
+        (t sort)))
+
+(defun vulpea-ui-collection--dblock-sort-columns (columns sort view notes)
+  "Append the column SORT names to COLUMNS, unless it is there already.
+The block sorts by that column without printing it.  The name is
+looked up among the columns of VIEW (or the default ones), then the
+built-in columns, then the meta and property keys of NOTES.  Signal a
+`user-error' when it is none of these; with no NOTES there is nothing
+to sort, so COLUMNS are left alone."
+  (let ((name (car (vulpea-ui-collection--dblock-sort-key sort)))
+        (view-columns (or (plist-get view :columns)
+                          (unless (eq vulpea-ui-collection-default-columns
+                                      'adaptive)
+                            vulpea-ui-collection-default-columns))))
+    (cl-flet ((named-p (col)
+                (equal (plist-get (vulpea-ui-collection--normalize-column col)
+                                  :name)
+                       name)))
+      (if (or (null name) (null notes) (seq-some #'named-p columns))
+          columns
+        (append
+         columns
+         (list
+          (cond
+           ((seq-find #'named-p view-columns))
+           ((car (seq-find (lambda (def) (equal (nth 1 def) name))
+                           vulpea-ui-collection--columns)))
+           ((seq-some (lambda (note) (assoc name (vulpea-note-meta note)))
+                      notes)
+            (list 'meta name))
+           ((seq-some (lambda (note)
+                        (vulpea-ui-collection--note-property note name))
+                      notes)
+            (list 'property name))
+           (t (user-error "Cannot sort by %S: no such column or field"
+                          name)))))))))
+
 (defun vulpea-ui-collection--dblock-sort (entries columns sort)
   "Sort dblock ENTRIES by SORT, the way the collection buffer does.
 ENTRIES are (NOTE [MARK CELL...]) lists of raw cells for COLUMNS.
-SORT is a view's :sort, (NAME . REVERSE), or a bare column NAME (a
-string, or a symbol when written unquoted in the block).  A NAME
+SORT is what `vulpea-ui-collection--dblock-sort-key' takes.  A name
 that is not among COLUMNS leaves ENTRIES as they are."
-  (let* ((sort (cond ((stringp sort) (list sort))
-                     ((and sort (symbolp sort)) (list (symbol-name sort)))
-                     (t sort)))
+  (let* ((sort (vulpea-ui-collection--dblock-sort-key sort))
          (format (vulpea-ui-collection--format columns))
          (index (seq-position format (car sort)
                               (lambda (col name) (equal (car col) name))))
@@ -6426,7 +6466,8 @@ PARAMS supports:
                    columns are derived from the notes)
   :sort SORT     - (COLUMN . REVERSE) or a bare COLUMN name,
                    defaulting to the view's :sort (by title for a
-                   query or no view at all)
+                   query or no view at all); COLUMN does not have to
+                   be in the table, and can be a meta or property key
 
 Rows are sorted like the collection buffer sorts them, though never
 grouped, and a column with an explicit :width has longer cells cut
@@ -6463,6 +6504,13 @@ Example:
                            notes (plist-get view :filter))
                         vulpea-ui-collection-default-columns)))
          (cols (mapcar #'vulpea-ui-collection--normalize-column columns))
+         ;; from here on COLUMNS may end with a column that only sorts;
+         ;; COLS are the ones to print
+         (columns (vulpea-ui-collection--dblock-sort-columns
+                   columns
+                   (or (plist-get params :sort) (plist-get view :sort))
+                   view notes))
+         (all-cols (mapcar #'vulpea-ui-collection--normalize-column columns))
          (ctx (vulpea-ui-collection--context columns))
          (entries
           (mapcar (lambda (note)
@@ -6474,7 +6522,7 @@ Example:
                                  (mapcar (lambda (col)
                                            (vulpea-ui-collection--column-raw-value
                                             note col ctx))
-                                         cols))))
+                                         all-cols))))
                   notes))
          (entries (vulpea-ui-collection--dblock-sort
                    entries columns
