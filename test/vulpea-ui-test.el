@@ -6899,6 +6899,16 @@ A sort column missing from the table leaves database order."
                                   ":query \"\" :columns (title) :limit 2" notes))
                    '("[[id:2][Ann]]" "[[id:4][Brenda]]")))
 
+    ;; Limit applies after sorting
+    (should (equal (mapcar #'car (vulpea-ui-test--dblock-rows
+                                  ":query \"\" :columns (title) :sort (\"Title\" . t) :limit 2" notes))
+                   '("[[id:1][Zed]]" "[[id:3][Paul]]")))
+
+    ;; Limit can be a string
+    (should (equal (mapcar #'car (vulpea-ui-test--dblock-rows
+                                  ":query \"\" :columns (title) :limit \"2\"" notes))
+                   '("[[id:2][Ann]]" "[[id:4][Brenda]]")))
+
     ;; Limit greater than number of rows just return everything
     (should (equal (mapcar #'car (vulpea-ui-test--dblock-rows
                                   ":query \"\" :columns (title) :limit 10" notes))
@@ -6912,7 +6922,10 @@ A sort column missing from the table leaves database order."
                    ":query \"\" :columns (title) :limit -3" notes) :type 'user-error)
 
     (should-error (vulpea-ui-test--dblock-rows
-                   ":query \"\" :columns (title) :limit 3.5" notes) :type 'user-error)))
+                   ":query \"\" :columns (title) :limit 3.5" notes) :type 'user-error)
+
+    (should-error (vulpea-ui-test--dblock-rows
+                   ":query \"\" :columns (title) :limit \"0\"" notes) :type 'user-error)))
 
 
 

@@ -6485,10 +6485,11 @@ Example:
                    ((null value) nil)
                    ((and (natnump value) (> value 0)) value)
                    ((and (stringp value)
-                         (string-match-p "\\`[0-9]+\\'" value))
+                         (string-match-p "\\`0*[1-9][0-9]*\\'" value))
                     (string-to-number value))
-                   (t (user-error "Invalid :limit value %S (expected non-negative integer)"
-                                  value)))))
+                   (t (user-error
+                       "Invalid :limit value %S (expected positive integer)"
+                       value)))))
          (entries (if limit (seq-take entries limit) entries))
          (start (point)))
     (insert "| "

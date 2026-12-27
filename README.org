@@ -516,7 +516,7 @@ extractor adds without writing them into the file.
 Rows are sorted the way the collection buffer sorts them: by the
 view's =:sort=, or by title for a query (grouping is not applied). =:sort=
 on the block overrides it, either as =("Context" . t)= (reversed) or a
-bare column name. A =:limit <N>= parameter can also be added to keeps at
+bare column name. A =:limit <N>= parameter can also be added to keep at
 most =N= rows (after sorting). Without =:columns= the block derives its
 columns like the buffer does. A column with an explicit =:width= has
 longer cells cut to that width with an ellipsis (a title only in its
