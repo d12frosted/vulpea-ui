@@ -6464,6 +6464,7 @@ PARAMS supports:
   :columns LIST  - column descriptors, defaulting to the view's or
                    `vulpea-ui-collection-default-columns' (adaptive
                    columns are derived from the notes)
+  :limit N       - keep at most N rows (applied after sorting)
   :sort SORT     - (COLUMN . REVERSE) or a bare COLUMN name,
                    defaulting to the view's :sort (by title for a
                    query or no view at all); COLUMN does not have to
@@ -6527,6 +6528,17 @@ Example:
          (entries (vulpea-ui-collection--dblock-sort
                    entries columns
                    (or (plist-get params :sort) (plist-get view :sort))))
+         (limit (let ((value (plist-get params :limit)))
+                  (cond
+                   ((null value) nil)
+                   ((and (natnump value) (> value 0)) value)
+                   ((and (stringp value)
+                         (string-match-p "\\`0*[1-9][0-9]*\\'" value))
+                    (string-to-number value))
+                   (t (user-error
+                       "Invalid :limit value %S (expected positive integer)"
+                       value)))))
+         (entries (if limit (seq-take entries limit) entries))
          (start (point)))
     (insert "| "
             (mapconcat (lambda (col) (plist-get col :name)) cols " | ")
